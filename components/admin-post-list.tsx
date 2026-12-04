@@ -176,7 +176,11 @@ function PostForm({
   const [error, setError] = useState<string | null>(null)
   const [bodyText, setBodyText] = useState(initial?.body ?? "")
   const [showPreview, setShowPreview] = useState(false)
-  const [uploading, setUploading] = useState(false)
+  const [uploading, setUploading] = useState(0)
+  const galleryUrls = [
+    ...(initial?.cover_url ? [initial.cover_url] : []),
+    ...(initial?.image_urls ?? []),
+  ].filter((url, i, all) => all.indexOf(url) === i)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
 
@@ -212,31 +216,72 @@ function PostForm({
     })
   }
 
-  async function handleInlineImageUpload(file: File) {
+  /** Inserts `snippet` as its own paragraph at the cursor (or at the end when the editor isn't mounted). */
+  function insertBlockAtCursor(snippet: string, onInserted?: (lead: string, trail: string) => void) {
     const textarea = bodyRef.current
-    if (!textarea) return
-    setUploading(true)
-    try {
-      const formData = new FormData()
-      formData.set("image_files", file)
-      const result = await uploadBlogImage(formData)
-      if (!result.url) throw new Error("Upload failed")
-      const altText = file.name.replace(/\.[^/.]+$/, "") || "image"
-      const markdown = `![${altText}](${result.url})`
-      const start = textarea.selectionStart
-      const end = textarea.selectionEnd
-      setBodyText(bodyText.slice(0, start) + markdown + bodyText.slice(end))
-      requestAnimationFrame(() => {
-        textarea.focus()
-        const cursorPos = start + markdown.length
-        textarea.setSelectionRange(cursorPos, cursorPos)
+    setBodyText((current) => {
+      const start = textarea ? Math.min(textarea.selectionStart, current.length) : current.length
+      const end = textarea ? Math.min(textarea.selectionEnd, current.length) : current.length
+      const before = current.slice(0, start)
+      const after = current.slice(end)
+      const lead = before.length === 0 ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n"
+      const trail = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n"
+      const block = lead + snippet + trail
+      onInserted?.(lead, trail)
+      if (textarea) {
+        requestAnimationFrame(() => {
+          textarea.focus()
+          const cursorPos = start + block.length
+          textarea.setSelectionRange(cursorPos, cursorPos)
+        })
+      }
+      return before + block + after
+    })
+  }
+
+  async function handleInlineImageUpload(files: File[]) {
+    const images = files.filter((f) => f.type.startsWith("image/"))
+    if (images.length === 0) return
+    setError(null)
+
+    // Reserve each image's spot right away so typing during the upload doesn't move it.
+    const jobs = images.map((file, i) => {
+      const token = `![Uploading ${file.name.replace(/[[\]]/g, "")}…](uploading-${Date.now()}-${i})`
+      return { file, token }
+    })
+    const spacing = { lead: "", trail: "" }
+    insertBlockAtCursor(
+      jobs.map((j) => j.token).join("\n\n"),
+      (lead, trail) => Object.assign(spacing, { lead, trail }),
+    )
+
+    setUploading((n) => n + jobs.length)
+    for (const { file, token } of jobs) {
+      let replacement = ""
+      try {
+        if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is over 5MB`)
+        const formData = new FormData()
+        formData.set("image_files", file)
+        const result = await uploadBlogImage(formData)
+        if (!result.url) throw new Error(`Upload failed for ${file.name}`)
+        const altText = file.name.replace(/\.[^/.]+$/, "").replace(/[[\]]/g, "") || "image"
+        replacement = `![${altText}](${result.url})`
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Image upload failed")
+      }
+      setBodyText((current) => {
+        if (!current.includes(token)) return current
+        if (replacement) return current.replace(token, replacement)
+        // Failed upload: remove the placeholder and the spacing added for it, restoring the original text.
+        const whole = spacing.lead + token + spacing.trail
+        if (current.includes(whole)) return current.replace(whole, "")
+        if (current.includes(token + "\n\n")) return current.replace(token + "\n\n", "")
+        if (current.includes("\n\n" + token)) return current.replace("\n\n" + token, "")
+        return current.replace(token, "")
       })
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Image upload failed")
-    } finally {
-      setUploading(false)
-      if (imageInputRef.current) imageInputRef.current.value = ""
+      setUploading((n) => n - 1)
     }
+    if (imageInputRef.current) imageInputRef.current.value = ""
   }
 
 
@@ -279,7 +324,7 @@ function PostForm({
         <Label className="text-xs uppercase tracking-wider text-muted-foreground">Additional blog images</Label>
         <Input name="image_files" type="file" accept="image/*" multiple />
         <p className="text-[10px] text-muted-foreground">
-          Select up to 8 real image files. They will be uploaded securely and displayed as a gallery above the article.
+          Select up to 8 real image files. They will be uploaded securely and displayed as a gallery above the article. To place photos inside the text instead, use “Insert image at cursor” in the body editor below.
         </p>
       </div>
 
@@ -303,20 +348,20 @@ function PostForm({
                   ref={imageInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   className="hidden"
                   onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) void handleInlineImageUpload(file)
+                    const files = Array.from(event.target.files ?? [])
+                    if (files.length) void handleInlineImageUpload(files)
                   }}
                 />
                 <button
                   type="button"
-                  disabled={uploading}
                   onClick={() => imageInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-secondary/60 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-secondary/60 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <ImageIcon className="h-3 w-3" />
-                  {uploading ? "Uploading…" : "Upload image here"}
+                  {uploading > 0 ? `Uploading ${uploading}…` : "Insert image at cursor"}
                 </button>
               </>
             )}
@@ -346,12 +391,62 @@ function PostForm({
             rows={12}
             value={bodyText}
             onChange={(e) => setBodyText(e.target.value)}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files)
+              if (files.some((f) => f.type.startsWith("image/"))) {
+                e.preventDefault()
+                void handleInlineImageUpload(files)
+              }
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) e.preventDefault()
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer.files)
+              if (files.some((f) => f.type.startsWith("image/"))) {
+                e.preventDefault()
+                const textarea = e.currentTarget
+                const doc = document as Document & {
+                  caretPositionFromPoint?: (x: number, y: number) => { offset: number } | null
+                }
+                // Move the cursor to the drop point when the browser can tell us where that is.
+                const pos = doc.caretPositionFromPoint?.(e.clientX, e.clientY)
+                if (pos && typeof pos.offset === "number") textarea.setSelectionRange(pos.offset, pos.offset)
+                void handleInlineImageUpload(files)
+              }
+            }}
             placeholder={`# My Post Title\n\nWrite your post in **Markdown**.\n\n## A subheading\n\nA paragraph with *italic* and [links](https://example.com).\n\n- List item one\n- List item two\n\n> A blockquote for emphasis.`}
             className="font-mono text-sm"
           />
         )}
+        {galleryUrls.length > 0 && !showPreview && (
+          <div className="grid gap-2 rounded-lg border border-border/60 bg-background/40 p-3">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              Already-uploaded photos · click one to place it at the cursor
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {galleryUrls.map((url, i) => (
+                <button
+                  key={url}
+                  type="button"
+                  onClick={() => insertBlockAtCursor(`![Photo ${i + 1}](${url})`)}
+                  className="group relative h-14 w-14 overflow-hidden rounded-md border border-border/60"
+                  title="Insert into the text at the cursor"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt="" className="h-full w-full object-cover" />
+                  <span className="absolute inset-0 flex items-center justify-center bg-background/70 font-mono text-[9px] uppercase opacity-0 transition-opacity group-hover:opacity-100">
+                    Insert
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="font-mono text-[10px] text-muted-foreground">
           Supports **bold**, *italic*, ## headings, - lists, {">"} blockquotes, [links](url), `code`, and --- dividers.
+          To put photos in the middle of the post, click where you want them and use “Insert image at cursor”, or
+          paste / drag images straight into the editor. Add a caption with ![alt](url &quot;Your caption&quot;).
         </p>
       </div>
 
