@@ -33,11 +33,22 @@ export function MarkdownBody({ content }: { content: string }) {
             {children}
           </h3>
         ),
-        p: ({ children }) => (
-          <p className="my-5 text-pretty text-[0.95rem] leading-[1.85] text-foreground sm:text-base">
-            {children}
-          </p>
-        ),
+        p: ({ node, children }) => {
+          // A paragraph holding only images becomes a div, so the figure markup inside stays valid HTML.
+          const onlyImages =
+            node?.children?.length &&
+            node.children.every(
+              (child) =>
+                (child.type === "element" && child.tagName === "img") ||
+                (child.type === "text" && !child.value.trim()),
+            )
+          if (onlyImages) return <div className="my-8 grid gap-4">{children}</div>
+          return (
+            <p className="my-5 text-pretty text-[0.95rem] leading-[1.85] text-foreground sm:text-base">
+              {children}
+            </p>
+          )
+        },
         a: ({ href, children }) => {
           const externalHref = href && !/^(https?:|mailto:|tel:|\/|#)/i.test(href)
             ? `https://${href}`
@@ -100,14 +111,31 @@ export function MarkdownBody({ content }: { content: string }) {
         hr: () => (
           <hr className="my-10 border-t border-border/60" />
         ),
-        img: ({ src, alt }) => (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={src || "/placeholder.svg"}
-            alt={alt ?? ""}
-            className="my-6 w-full rounded-xl object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-          />
-        ),
+        img: ({ src, alt, title }) => {
+          if (typeof src === "string" && src.startsWith("uploading-")) {
+            return (
+              <span className="flex aspect-[3/2] w-full items-center justify-center rounded-xl border border-dashed border-border/60 bg-muted/30 font-mono text-xs text-muted-foreground">
+                {alt || "Uploading…"}
+              </span>
+            )
+          }
+          return (
+            <span className="block">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={typeof src === "string" && src ? src : "/placeholder.svg"}
+                alt={alt ?? ""}
+                loading="lazy"
+                className="block w-full rounded-xl object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+              />
+              {title && (
+                <span className="mt-2 block text-center font-mono text-[11px] text-muted-foreground">
+                  {title}
+                </span>
+              )}
+            </span>
+          )
+        },
         table: ({ children }) => (
           <div className="my-6 overflow-x-auto rounded-xl border">
             <table className="w-full text-sm">{children}</table>
