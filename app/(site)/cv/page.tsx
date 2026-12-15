@@ -41,6 +41,16 @@ const cvProjects: CvEntry[] = [
   },
 ]
 
+// CV-only override of the Zero Hunger AI entry; the homepage keeps reading lib/cv-data.ts as-is.
+const zeroHungerCv: CvEntry = {
+  range: "September 2026 — Present",
+  title: "UX & Design / Frontend Development",
+  org: "Zero Hunger AI · ImpactProtocol (Contract / Germany)",
+  desc: "Contributing to frontend and full-stack development on ImpactProtocol’s Greenfield team. Implemented donor feedback flows, survey APIs and administrative interfaces, improved applicant forms and project-budget validation, and developed organization administration features. Contributed to design systems, UI/UX improvements, marketplace and project content, regional data consistency, software testing, bug fixes and code reviews.",
+}
+
+const cvExperience = experience.map((e) => (e.org?.startsWith("Zero Hunger AI") ? zeroHungerCv : e))
+
 export default function CvPage() {
   return (
     <div id="cv-root" className="cv-print relative text-foreground selection:bg-primary/20 print:bg-white print:text-black">
@@ -126,7 +136,7 @@ export default function CvPage() {
               <section className="flex flex-col gap-4">
                 <SectionMark numeral="I" label="Experience" />
                 <div className="flex flex-col gap-5">
-                  {experience.map((e) => (
+                  {cvExperience.map((e) => (
                     <div key={e.title + e.range} className="print-avoid-break grid gap-1 sm:grid-cols-[6.5rem_1fr] sm:gap-4">
                       <span className="font-mono text-xs text-muted-foreground/70 shrink-0 pt-0.5">
                         {e.range}
